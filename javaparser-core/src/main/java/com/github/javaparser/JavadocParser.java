@@ -84,15 +84,24 @@ class JavadocParser {
      * Returns the indexes of the lines which start a block tag. A line starts a block tag when its first
      * non-whitespace character is '@', unless that '@' is part of an inline tag spanning multiple lines (for
      * example an annotation in a <code>{&#64;code ...}</code> example).
+     * <p>
+     * Only an inline tag whose braces are balanced protects its lines. An inline tag that is never closed does
+     * not hide the block tags that follow it.
      */
     private static List<Integer> indexesOfBlockTagLines(List<String> lines, String eol) {
         String text = String.join(eol, lines);
         List<Pair<Integer, Integer>> inlineTags = new ArrayList<>();
-        Pair<Integer, Integer> inlineTag;
         int index = 0;
-        while ((inlineTag = JavadocDescription.indexOfNextInlineTag(text, index)) != null) {
-            inlineTags.add(inlineTag);
-            index = inlineTag.b + 1;
+        int openIndex;
+        while ((openIndex = text.indexOf("{@", index)) != -1) {
+            int closeIndex = JavadocDescription.indexOfMatchingClosingBrace(text, openIndex);
+            if (closeIndex == -1) {
+                // this inline tag is never closed: look for the next inline tag inside it
+                index = openIndex + 1;
+            } else {
+                inlineTags.add(new Pair<>(openIndex, closeIndex));
+                index = closeIndex + 1;
+            }
         }
         List<Integer> blockTagLines = new ArrayList<>();
         int lineStart = 0;

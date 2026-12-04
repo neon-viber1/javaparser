@@ -275,6 +275,41 @@ class JavadocParserTest {
     }
 
     @Test
+    void unclosedInlineTagDoesNotHideFollowingBlockTagsWithClosingBraces() {
+        String text =
+                "Text {@code" + LineSeparator.SYSTEM + "@param x see {@link Foo}" + LineSeparator.SYSTEM + "@return r";
+        Javadoc javadoc = JavadocParser.parse(text);
+
+        assertEquals(
+                new Javadoc(JavadocDescription.parseText("Text {@code"))
+                        .addBlockTag(JavadocBlockTag.createParamBlockTag("x", "see {@link Foo}"))
+                        .addBlockTag(new JavadocBlockTag(JavadocBlockTag.Type.RETURN, "r")),
+                javadoc);
+        assertEquals(
+                Collections.singletonList(new JavadocSnippet("Text {@code")),
+                javadoc.getDescription().getElements());
+        assertEquals(
+                Arrays.asList(
+                        new JavadocSnippet("see "), new JavadocInlineTag("link", JavadocInlineTag.Type.LINK, " Foo")),
+                javadoc.getBlockTags().get(0).getContent().getElements());
+    }
+
+    @Test
+    void closedMultilineInlineTagAfterUnclosedInlineTagStillProtectsItsLines() {
+        String text = "Text {@code"
+                + LineSeparator.SYSTEM + "@param x like {@code"
+                + LineSeparator.SYSTEM + "@Override"
+                + LineSeparator.SYSTEM + "}";
+        Javadoc javadoc = JavadocParser.parse(text);
+
+        assertEquals(
+                new Javadoc(JavadocDescription.parseText("Text {@code"))
+                        .addBlockTag(JavadocBlockTag.createParamBlockTag(
+                                "x", "like {@code" + LineSeparator.SYSTEM + "@Override" + LineSeparator.SYSTEM + "}")),
+                javadoc);
+    }
+
+    @Test
     void blockTagAfterClosedInlineTag() {
         Javadoc javadoc = JavadocParser.parse("{@code x}" + LineSeparator.SYSTEM + "@see Foo");
 
