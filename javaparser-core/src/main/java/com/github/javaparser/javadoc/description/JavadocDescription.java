@@ -50,11 +50,37 @@ public class JavadocDescription {
         return instance;
     }
 
-    private static Pair<Integer, Integer> indexOfNextInlineTag(String text, int start) {
+    /**
+     * Finds the next inline tag (for example <code>{&#64;code ...}</code>) that starts at or after {@code start}.
+     * <p>
+     * The inline tag ends at the closing brace that balances its opening brace, so nested braces such as
+     * <code>{&#64;code if (a) { b(); }}</code> stay part of the tag. If the braces are not balanced, the inline
+     * tag ends at the first closing brace after its start instead. If there is no closing brace at all, there is
+     * no complete inline tag and {@code null} is returned.
+     *
+     * @param text the text to search
+     * @param start the index from which to search
+     * @return the indexes of the opening and of the closing brace of the next inline tag, or {@code null} if
+     * there is no complete inline tag at or after {@code start}
+     */
+    public static Pair<Integer, Integer> indexOfNextInlineTag(String text, int start) {
         int index = text.indexOf("{@", start);
         if (index == -1) {
             return null;
         }
+        int depth = 0;
+        for (int i = index; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return new Pair<>(index, i);
+                }
+            }
+        }
+        // the braces are not balanced: fall back to the first closing brace
         // we are interested only in complete inline tags
         int closeIndex = text.indexOf("}", index);
         if (closeIndex == -1) {

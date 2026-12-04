@@ -22,11 +22,16 @@
 package com.github.javaparser;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.github.javaparser.javadoc.Javadoc;
 import com.github.javaparser.javadoc.JavadocBlockTag;
 import com.github.javaparser.javadoc.description.JavadocDescription;
+import com.github.javaparser.javadoc.description.JavadocInlineTag;
+import com.github.javaparser.javadoc.description.JavadocSnippet;
 import com.github.javaparser.utils.LineSeparator;
+import java.util.Arrays;
+import java.util.Collections;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -163,6 +168,140 @@ class JavadocParserTest {
                         .addBlockTag(new JavadocBlockTag(
                                 JavadocBlockTag.Type.RETURN, "the {@link FieldDeclaration} created")),
                 res);
+    }
+
+    @Test
+    void lineStartingWithAtInsideMultilineInlineTagIsNotABlockTag() {
+        String src = String.join(
+                "\n",
+                "class A {",
+                "    /**",
+                "     * Override it like this:",
+                "     * {@code",
+                "     * @Override",
+                "     * public String toString() { return \"A\"; }",
+                "     * }",
+                "     *",
+                "     * @param x the value, e.g. {@code",
+                "     *   @Deprecated int y;",
+                "     * }",
+                "     * @return nothing",
+                "     */",
+                "    String m(int x) { return null; }",
+                "}");
+        Javadoc javadoc = StaticJavaParser.parse(src)
+                .getType(0)
+                .getMethods()
+                .get(0)
+                .getJavadoc()
+                .get();
+        String eol = LineSeparator.SYSTEM.asRawString();
+
+        assertEquals(
+                Arrays.asList(
+                        new JavadocSnippet("Override it like this:" + eol),
+                        new JavadocInlineTag(
+                                "code",
+                                JavadocInlineTag.Type.CODE,
+                                eol + "@Override" + eol + "public String toString() { return \"A\"; }" + eol)),
+                javadoc.getDescription().getElements());
+
+        assertEquals(2, javadoc.getBlockTags().size());
+        JavadocBlockTag param = javadoc.getBlockTags().get(0);
+        assertEquals(JavadocBlockTag.Type.PARAM, param.getType());
+        assertEquals("x", param.getName().get());
+        assertEquals(
+                Arrays.asList(
+                        new JavadocSnippet("the value, e.g. "),
+                        new JavadocInlineTag("code", JavadocInlineTag.Type.CODE, eol + "  @Deprecated int y;" + eol)),
+                param.getContent().getElements());
+        JavadocBlockTag returnTag = javadoc.getBlockTags().get(1);
+        assertEquals(JavadocBlockTag.Type.RETURN, returnTag.getType());
+        assertEquals("nothing", returnTag.getContent().toText());
+        assertFalse(javadoc.getBlockTags().stream()
+                .anyMatch(t -> t.getType() == JavadocBlockTag.Type.UNKNOWN
+                        || t.getTagName().equals("Override")
+                        || t.getTagName().equals("Deprecated")));
+    }
+
+    @Test
+    void lineStartingWithAtInsideMultilineInlineTagInDescriptionOnly() {
+        String text = LineSeparator.SYSTEM + "   * Use it like this: {@code"
+                + LineSeparator.SYSTEM + "   * @Override"
+                + LineSeparator.SYSTEM + "   * void run() { }"
+                + LineSeparator.SYSTEM + "   * }"
+                + LineSeparator.SYSTEM + "   ";
+        Javadoc javadoc = JavadocParser.parse(text);
+
+        assertEquals(Collections.emptyList(), javadoc.getBlockTags());
+        assertEquals(
+                Arrays.asList(
+                        new JavadocSnippet("Use it like this: "),
+                        new JavadocInlineTag(
+                                "code",
+                                JavadocInlineTag.Type.CODE,
+                                LineSeparator.SYSTEM + "@Override" + LineSeparator.SYSTEM + "void run() { }"
+                                        + LineSeparator.SYSTEM)),
+                javadoc.getDescription().getElements());
+    }
+
+    @Test
+    void inlineTagKeepsBalancedNestedBraces() {
+        assertEquals(
+                Arrays.asList(
+                        new JavadocSnippet("a "),
+                        new JavadocInlineTag("code", JavadocInlineTag.Type.CODE, " x { y } z"),
+                        new JavadocSnippet(" b")),
+                JavadocDescription.parseText("a {@code x { y } z} b").getElements());
+    }
+
+    @Test
+    void inlineTagWithUnbalancedBracesEndsAtFirstClosingBrace() {
+        assertEquals(
+                Collections.singletonList(new JavadocInlineTag("code", JavadocInlineTag.Type.CODE, " a { b")),
+                JavadocDescription.parseText("{@code a { b}").getElements());
+    }
+
+    @Test
+    void unterminatedInlineTagDoesNotHideFollowingBlockTag() {
+        Javadoc javadoc = JavadocParser.parse("Text {@code" + LineSeparator.SYSTEM + "@param x y");
+
+        assertEquals(1, javadoc.getBlockTags().size());
+        JavadocBlockTag param = javadoc.getBlockTags().get(0);
+        assertEquals(JavadocBlockTag.Type.PARAM, param.getType());
+        assertEquals("x", param.getName().get());
+        assertEquals("y", param.getContent().toText());
+        assertEquals("Text {@code", javadoc.getDescription().toText());
+    }
+
+    @Test
+    void blockTagAfterClosedInlineTag() {
+        Javadoc javadoc = JavadocParser.parse("{@code x}" + LineSeparator.SYSTEM + "@see Foo");
+
+        assertEquals(
+                new Javadoc(JavadocDescription.parseText("{@code x}"))
+                        .addBlockTag(new JavadocBlockTag(JavadocBlockTag.Type.SEE, "Foo")),
+                javadoc);
+        assertEquals(
+                Collections.singletonList(new JavadocInlineTag("code", JavadocInlineTag.Type.CODE, " x")),
+                javadoc.getDescription().getElements());
+    }
+
+    @Test
+    void protectedLineIdenticalToLaterBlockTagLine() {
+        String text = "{@code"
+                + LineSeparator.SYSTEM + "@see Foo"
+                + LineSeparator.SYSTEM + "}"
+                + LineSeparator.SYSTEM + "@see Foo";
+        Javadoc javadoc = JavadocParser.parse(text);
+
+        assertEquals(
+                Collections.singletonList(new JavadocBlockTag(JavadocBlockTag.Type.SEE, "Foo")),
+                javadoc.getBlockTags());
+        assertEquals(
+                Collections.singletonList(new JavadocInlineTag(
+                        "code", JavadocInlineTag.Type.CODE, LineSeparator.SYSTEM + "@see Foo" + LineSeparator.SYSTEM)),
+                javadoc.getDescription().getElements());
     }
 
     @Test
