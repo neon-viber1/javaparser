@@ -27,10 +27,11 @@ import com.github.javaparser.javadoc.Javadoc;
 import com.github.javaparser.javadoc.JavadocBlockTag;
 import com.github.javaparser.javadoc.description.JavadocDescription;
 import com.github.javaparser.utils.LineSeparator;
+import com.github.javaparser.utils.Pair;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -40,8 +41,6 @@ import java.util.stream.Collectors;
 class JavadocParser {
 
     private static String BLOCK_TAG_PREFIX = "@";
-
-    private static Pattern BLOCK_PATTERN = Pattern.compile("^\\s*" + BLOCK_TAG_PREFIX, Pattern.MULTILINE);
 
     public static Javadoc parse(JavadocComment comment) {
         return parse(comment.getContent(), comment.isMarkdownComment());
@@ -54,31 +53,20 @@ class JavadocParser {
     public static Javadoc parse(String commentContent, boolean isMarkdownComment) {
         List<String> cleanLines =
                 cleanLines(normalizeEolInTextBlock(commentContent, LineSeparator.SYSTEM), isMarkdownComment);
-        int indexOfFirstBlockTag = cleanLines.stream()
-                .filter(JavadocParser::isABlockLine)
-                .map(cleanLines::indexOf)
-                .findFirst()
-                .orElse(-1);
-        List<String> blockLines;
+        String eol = LineSeparator.SYSTEM.asRawString();
+        List<Integer> blockTagLines = indexesOfBlockTagLines(cleanLines, eol);
+        List<String> blockLines = new ArrayList<>();
         String descriptionText;
-        if (indexOfFirstBlockTag == -1) {
-            descriptionText = trimRight(String.join(LineSeparator.SYSTEM.asRawString(), cleanLines));
-            blockLines = Collections.emptyList();
+        if (blockTagLines.isEmpty()) {
+            descriptionText = trimRight(String.join(eol, cleanLines));
         } else {
-            descriptionText = trimRight(
-                    String.join(LineSeparator.SYSTEM.asRawString(), cleanLines.subList(0, indexOfFirstBlockTag)));
-            // Combine cleaned lines, but only starting with the first block tag till the end
-            // In this combined string it is easier to handle multiple lines which actually belong together
-            String tagBlock = cleanLines.subList(indexOfFirstBlockTag, cleanLines.size()).stream()
-                    .collect(Collectors.joining(LineSeparator.SYSTEM.asRawString()));
-            // Split up the entire tag back again, considering now that some lines belong to the same block tag.
-            // The pattern splits the block at each new line starting with the '@' symbol, thus the symbol
-            // then needs to be added again so that the block parsers handles everything correctly.
-            blockLines = BLOCK_PATTERN
-                    .splitAsStream(tagBlock)
-                    .filter(s1 -> !s1.isEmpty())
-                    .map(s -> BLOCK_TAG_PREFIX + s)
-                    .collect(Collectors.toList());
+            descriptionText = trimRight(String.join(eol, cleanLines.subList(0, blockTagLines.get(0))));
+            // Each block tag runs from its first line up to the line where the next block tag starts,
+            // so that a block tag spanning multiple lines is kept together.
+            for (int i = 0; i < blockTagLines.size(); i++) {
+                int to = i + 1 < blockTagLines.size() ? blockTagLines.get(i + 1) : cleanLines.size();
+                blockLines.add(String.join(eol, cleanLines.subList(blockTagLines.get(i), to)));
+            }
         }
         Javadoc document = new Javadoc(JavadocDescription.parseText(descriptionText), isMarkdownComment);
         blockLines.forEach(l -> document.addBlockTag(parseBlockTag(l)));
@@ -90,6 +78,44 @@ class JavadocParser {
         String tagName = nextWord(line);
         String rest = line.substring(tagName.length()).trim();
         return new JavadocBlockTag(tagName, rest);
+    }
+
+    /**
+     * Returns the indexes of the lines which start a block tag. A line starts a block tag when its first
+     * non-whitespace character is '@', unless that '@' is part of an inline tag spanning multiple lines (for
+     * example an annotation in a <code>{&#64;code ...}</code> example).
+     * <p>
+     * Only an inline tag whose braces are balanced protects its lines. An inline tag that is never closed does
+     * not hide the block tags that follow it.
+     */
+    private static List<Integer> indexesOfBlockTagLines(List<String> lines, String eol) {
+        String text = String.join(eol, lines);
+        List<Pair<Integer, Integer>> inlineTags = new ArrayList<>();
+        int index = 0;
+        int openIndex;
+        while ((openIndex = text.indexOf("{@", index)) != -1) {
+            int closeIndex = JavadocDescription.indexOfMatchingClosingBrace(text, openIndex);
+            if (closeIndex == -1) {
+                // this inline tag is never closed: look for the next inline tag inside it
+                index = openIndex + 1;
+            } else {
+                inlineTags.add(new Pair<>(openIndex, closeIndex));
+                index = closeIndex + 1;
+            }
+        }
+        List<Integer> blockTagLines = new ArrayList<>();
+        int lineStart = 0;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (isABlockLine(line)) {
+                int tagStart = lineStart + line.indexOf(BLOCK_TAG_PREFIX);
+                if (inlineTags.stream().noneMatch(t -> t.a <= tagStart && tagStart <= t.b)) {
+                    blockTagLines.add(i);
+                }
+            }
+            lineStart += line.length() + eol.length();
+        }
+        return blockTagLines;
     }
 
     private static boolean isABlockLine(String line) {

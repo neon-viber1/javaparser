@@ -55,12 +55,40 @@ public class JavadocDescription {
         if (index == -1) {
             return null;
         }
+        int closeIndex = indexOfMatchingClosingBrace(text, index);
+        if (closeIndex == -1) {
+            // the braces are not balanced: fall back to the first closing brace
+            closeIndex = text.indexOf("}", index);
+        }
         // we are interested only in complete inline tags
-        int closeIndex = text.indexOf("}", index);
         if (closeIndex == -1) {
             return null;
         }
         return new Pair<>(index, closeIndex);
+    }
+
+    /**
+     * Finds the closing brace that balances the opening brace at {@code openIndex}, counting nested braces. For
+     * example, for <code>{&#64;code if (a) { b(); }}</code> this is the last brace, not the first closing one.
+     *
+     * @param text the text to search
+     * @param openIndex the index of an opening brace in {@code text}
+     * @return the index of the balancing closing brace, or -1 if the text ends before the braces are balanced
+     */
+    public static int indexOfMatchingClosingBrace(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     public JavadocDescription() {
