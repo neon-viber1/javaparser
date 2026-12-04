@@ -440,6 +440,13 @@ public abstract class Node
      * This is the list of Comment which are contained in the Node either because
      * they are properly associated to one of its children or because they are floating
      * around inside the Node
+     * <p>
+     * Comments are only attributed to nodes when {@link com.github.javaparser.ParserConfiguration#isAttributeComments()}
+     * is true (the default) and the parse succeeded without problems. When the {@link com.github.javaparser.ParseResult}
+     * has problems (see {@link com.github.javaparser.ParseResult#isSuccessful()} and
+     * {@link com.github.javaparser.ParseResult#getProblems()}), the returned list may be empty even though the source
+     * contains comments; they can still be accessed through
+     * {@link com.github.javaparser.ParseResult#getCommentsCollection()}.
      *
      * @return all Comments within the node as a list
      */
